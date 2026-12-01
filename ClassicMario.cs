@@ -29,13 +29,34 @@ public sealed class ClassicMario : Plugin {
   static byte Color(int r,int g,int b){int best=int.MaxValue;byte id=0;for(int i=0;i<IDs.Length;i++){int x=r-RGB[i,0],y=g-RGB[i,1],z=b-RGB[i,2];int d=x*x+y*y+z*z;if(d<best){best=d;id=IDs[i];}}return id;}
   internal void Run(){try{
    string root=Path.GetFullPath("plugins");string rom=Path.Combine(root,"SuperMarioBros.nes");string exe=Path.Combine(root,"ClassicMario.Nes.exe");
-   var info=new ProcessStartInfo("mono","\""+exe+"\" \""+rom+"\""); info.UseShellExecute=false;info.RedirectStandardInput=true;info.RedirectStandardOutput=true;info.CreateNoWindow=true;
-   Worker=Process.Start(info); if(!Running){Stop();return;} var output=Worker.StandardOutput.BaseStream;var input=Worker.StandardInput.BaseStream;byte[] frame=new byte[46080];byte[] previous=new byte[15360]; bool first=true;
-   while(Running && P.level==Map){var clock=Stopwatch.StartNew();int mask; lock(InputLock){mask=DateTime.UtcNow.Ticks<Until?Mask:0;}input.WriteByte((byte)mask);input.WriteByte((byte)(mask>>8));input.Flush();int n=0;while(n<frame.Length){int k=output.Read(frame,n,frame.Length-n);if(k==0)throw new EndOfStreamException();n+=k;}
+   bool windows = Path.DirectorySeparatorChar == '\\';
+   string core = Path.Combine(root, windows ? "fceumm_libretro.dll" : "fceumm_libretro.so");
+   if (!File.Exists(exe)) throw new FileNotFoundException("Missing emulator worker: " + exe);
+   if (!File.Exists(rom)) throw new FileNotFoundException("Missing ROM: " + rom);
+   if (!File.Exists(core) && (windows || !File.Exists(Path.Combine(root, "libfceumm_libretro.so"))))
+       throw new FileNotFoundException("Place the native emulator core in plugins: " + core);
+   var info = new ProcessStartInfo(windows ? exe : "mono", windows ? "\"" + rom + "\"" : "\"" + exe + "\" \"" + rom + "\"");
+   info.WorkingDirectory = root;
+   info.UseShellExecute = false;
+   info.RedirectStandardInput = true;
+   info.RedirectStandardOutput = true;
+   info.RedirectStandardError = true;
+   info.CreateNoWindow = true;
+   string libPath = windows ? "PATH" : "LD_LIBRARY_PATH";
+   string existing = info.EnvironmentVariables[libPath];
+   info.EnvironmentVariables[libPath] = root + (string.IsNullOrEmpty(existing) ? "" : Path.PathSeparator + existing);
+   var errors = new System.Text.StringBuilder();
+   Worker=Process.Start(info);
+   Worker.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs args) {
+       if (args.Data != null) lock(errors) { if (errors.Length < 8192) errors.AppendLine(args.Data); }
+   };
+   Worker.BeginErrorReadLine();
+   if(!Running){Stop();return;} var output=Worker.StandardOutput.BaseStream;var input=Worker.StandardInput.BaseStream;byte[] frame=new byte[46080];byte[] previous=new byte[15360]; bool first=true;
+   while(Running && P.level==Map){var clock=Stopwatch.StartNew();int mask; lock(InputLock){mask=DateTime.UtcNow.Ticks<Until?Mask:0;}input.WriteByte((byte)mask);input.WriteByte((byte)(mask>>8));input.Flush();int n=0;while(n<frame.Length){int k=output.Read(frame,n,frame.Length-n);if(k==0) { Worker.WaitForExit(1000); string detail; lock(errors) detail=errors.ToString().Trim(); throw new EndOfStreamException("Emulator stopped. " + (Worker.HasExited ? "Exit code: " + Worker.ExitCode + ". " : "") + detail); }n+=k;}
     var sender=new BufferedBlockSender(P); for(int y=0;y<120&&Running&&P.level==Map;y++)for(int x=0;x<128;x++){int i=y*128+x;byte c=Color(frame[i*3],frame[i*3+1],frame[i*3+2]);if(first||previous[i]!=c){sender.Add(Map.PosToInt((ushort)x,(ushort)(120-y),1),c);previous[i]=c;}}if(Running&&P.level==Map)sender.Flush();first=false;
     int delay=67-(int)clock.ElapsedMilliseconds;if(delay>0)System.Threading.Thread.Sleep(delay);
    }
-  }catch(Exception e){if(Running)P.Message("&cMario worker: "+e.Message);}finally{Stop(); try{if(!Disconnected){Hotkeys(P,false);if(P.level==Map)PlayerActions.ChangeMap(P,LevelInfo.FindExact(Previous.name)??Server.mainLevel);} Map.Unload(true,false);}catch(Exception e){Logger.LogError("ClassicMario cleanup",e);} lock(Sessions){Session current;if(Sessions.TryGetValue(P,out current)&&current==this)Sessions.Remove(P);}}}
+  }catch(Exception e){if(Running){ Logger.LogError("ClassicMario worker",e); P.Message("&cMario worker: "+e.Message.Replace("\r"," ").Replace("\n"," ")); }}finally{Stop(); try{if(!Disconnected){Hotkeys(P,false);if(P.level==Map)PlayerActions.ChangeMap(P,LevelInfo.FindExact(Previous.name)??Server.mainLevel);} Map.Unload(true,false);}catch(Exception e){Logger.LogError("ClassicMario cleanup",e);} lock(Sessions){Session current;if(Sessions.TryGetValue(P,out current)&&current==this)Sessions.Remove(P);}}}
  }
 }
 public sealed class CmdMario : Command2 {
