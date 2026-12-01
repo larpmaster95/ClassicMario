@@ -1,0 +1,57 @@
+
+name: Build ClassicMario
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Mono
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mono-devel unzip zip
+
+      - name: Extract MCGalaxy
+        run: |
+          unzip -q MCGalaxy-master.zip -d reference
+          test -f reference/MCGalaxy-master/Uploads/MCGalaxy_.dll
+
+      - name: Prepare output
+        run: mkdir -p build/plugins
+
+      - name: Compile NES emulator worker
+        run: |
+          mcs -optimize+ \
+            -target:exe \
+            -out:build/plugins/ClassicMario.Nes.exe \
+            Nes.cs
+
+      - name: Compile MCGalaxy plugin
+        run: |
+          mcs -optimize+ \
+            -target:library \
+            -r:reference/MCGalaxy-master/Uploads/MCGalaxy_.dll \
+            -r:System.Core \
+            -out:build/plugins/ClassicMario.dll \
+            ClassicMario.cs
+
+      - name: Package plugin
+        run: |
+          cp README.md build/
+          cd build
+          zip -r ../ClassicMario-Linux.zip .
+
+      - name: Upload compiled plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClassicMario-Linux
+          path: ClassicMario-Linux.zip
+          retention-days: 30
